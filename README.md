@@ -2,7 +2,7 @@
   <picture>
       <source media="(prefers-color-scheme: dark)" srcset="Logo-Dark.png" />
       <source media="(prefers-color-scheme: light)" srcset="Logo-Light.png" />
-      <img src="Logo-Dark.png" alt="Vault logo" width="512px" />
+      <img src="Logo-Light.png" alt="Vault logo" width="512px" />
   </picture>
 </p>
 
