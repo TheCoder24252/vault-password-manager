@@ -6,4 +6,4 @@
   </picture>
 </p>
 
-<p align='center'>Vault Password Manager is a easy-to-use chromium browser extension that allows you to save your passwords and 2 factor authentication codes in one safe place. Download it at <a href='https://github.com/TheCoder24252/vault-password-manager'>https://github.com/TheCoder24252/vault-password-manager</a></p>
+<p align='center'>Vault Password Manager is a easy-to-use chromium browser extension that allows you to save your passwords and 2 factor authentication codes in one safe place. Download it on <a href='https://github.com/TheCoder24252/vault-password-manager/archive/refs/heads/main.zip'>Github</a></p>
