@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault - Password Manager</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1e2b43;
+      --muted: #71809a;
+      --line: #e2e9f2;
+      --paper: #fff;
+      --canvas: #f3f7fc;
+      --surface: #f7f9fc;
+      --input-surface: #fbfcfe;
+      --hover-surface: #f0f5fc;
+      --accent: #3478e5;
+      --accent-strong: #1f5fbf;
+      --accent-soft: #eaf2ff;
+      --accent-border: #c8dcfb;
+      --accent-shadow: rgba(46, 102, 188, .1);
+      --label: #53617a;
+      --border-soft: #dce5f0;
+      --button-bg: #1e2b43;
+      --button-hover: #34445f;
+      --button-fg: #fff;
+      --overview-start: #2563eb;
+      --overview-end: #3b82f6;
+      --success: #27866d;
+      --danger: #bd4756;
+      --shadow: 0 18px 50px rgba(32, 54, 88, .1);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --ink: #e8eef8;
+        --muted: #a0aec1;
+        --line: #313e52;
+        --paper: #182232;
+        --canvas: #0e1624;
+        --surface: #202c3e;
+        --input-surface: #111a28;
+        --hover-surface: #26364c;
+        --accent: #82b2ff;
+        --accent-strong: #a9c9ff;
+        --accent-soft: #203653;
+        --accent-border: #36577f;
+        --accent-shadow: rgba(4, 10, 22, .3);
+        --label: #c3cede;
+        --border-soft: #3a485e;
+        --button-bg: #2867c7;
+        --button-hover: #3579dd;
+        --button-fg: #fff;
+        --overview-start: #174aa1;
+        --overview-end: #256ac5;
+        --success: #65d6a5;
+        --danger: #ff91a0;
+        --shadow: 0 18px 50px rgba(0, 0, 0, .35);
+      }
+
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      width: 380px;
+      max-height: 650px;
+      overflow-y: auto;
+      margin: 0;
+      padding: 14px;
+      background: var(--canvas);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    body.standalone {
+      display: grid;
+      width: auto;
+      min-height: 100vh;
+      max-height: none;
+      place-items: center;
+      padding: 24px;
+    }
+
+    body.standalone .app {
+      width: min(440px, 100%);
+      max-height: calc(100vh - 48px);
+      overflow-y: auto;
+    }
+
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+
+    .app {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--paper);
+      box-shadow: var(--shadow);
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 18px 18px 16px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 11px; }
+    .brand-mark {
+      display: grid;
+      flex: 0 0 40px;
+      width: 40px;
+      height: 40px;
+      place-items: center;
+      border-radius: 14px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .brand-mark svg { width: 21px; height: 21px; }
+    h1 { margin: 0; font-size: 17px; letter-spacing: -.5px; }
+    .subtitle { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+
+    .lock-button, .small-button {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--paper);
+      color: var(--ink);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .lock-button { padding: 8px 10px; }
+    button:disabled { cursor: wait; opacity: .6; }
+
+    .overview {
+      margin: 0 14px 14px;
+      padding: 15px 16px;
+      border-radius: 18px;
+      background: linear-gradient(115deg, var(--overview-start), var(--overview-end));
+      color: white;
+    }
+    .overview-top {
+      display: flex;
+      justify-content: space-between;
+      color: rgba(255,255,255,.8);
+      font-size: 11px;
+    }
+    .overview-stats {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 13px;
+    }
+    .overview-stat {
+      min-width: 0;
+      padding: 10px 8px;
+      border: 1px solid rgba(255,255,255,.2);
+      border-radius: 12px;
+      background: rgba(255,255,255,.12);
+    }
+    .stat-count { display: block; font-size: 22px; font-weight: 750; letter-spacing: -.6px; }
+    .stat-label { display: block; margin-top: 3px; color: rgba(255,255,255,.82); font-size: 9px; line-height: 1.3; }
+
+    .content { padding: 2px 14px 16px; }
+    .section-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin: 2px 4px 10px;
+    }
+    h2 { margin: 0; font-size: 13px; letter-spacing: -.2px; }
+    .count { color: var(--muted); font-size: 10px; }
+
+    .add-button, .primary-button {
+      display: flex;
+      width: 100%;
+      min-height: 44px;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border: 0;
+      border-radius: 14px;
+      background: var(--button-bg);
+      color: var(--button-fg);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .add-button { margin: 0 0 10px; }
+    .add-button:hover, .primary-button:hover { background: var(--button-hover); }
+    .add-button span { font-size: 18px; font-weight: 400; line-height: 1; }
+
+    .site-list { display: grid; gap: 8px; }
+    .site-card {
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--paper);
+      transition: border-color .18s ease, box-shadow .18s ease;
+    }
+    .site-card.site-card-open {
+      border-color: var(--accent-border);
+      box-shadow: 0 5px 16px var(--accent-shadow);
+    }
+    .site-card-row { display: flex; align-items: flex-start; }
+    .site-card-details { min-width: 0; flex: 1; }
+    summary {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+      min-height: 60px;
+      padding: 10px 12px;
+      cursor: pointer;
+      list-style: none;
+    }
+    summary::-webkit-details-marker { display: none; }
+    .site-icon {
+      position: relative;
+      display: grid;
+      flex: 0 0 38px;
+      width: 38px;
+      height: 38px;
+      place-items: center;
+      overflow: hidden;
+      border-radius: 13px;
+      font-size: 15px;
+      font-weight: 800;
+    }
+    .site-icon-letter { line-height: 1; }
+    .site-logo {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: inherit;
+      background: var(--paper);
+      object-fit: contain;
+    }
+    .tone-0 { background: #fff1ed; color: #e05b46; }
+    .tone-1 { background: #edf3ff; color: #2869bd; }
+    .tone-2 { background: #e8f8ee; color: #19894d; }
+    .tone-3 { background: #edf3ff; color: #3777e8; }
+    .site-info { min-width: 0; flex: 1; }
+    .site-name { display: block; font-size: 12px; font-weight: 700; }
+    .site-email {
+      display: block;
+      overflow: hidden;
+      margin-top: 3px;
+      color: var(--muted);
+      font-size: 10px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .site-meta { display: flex; align-items: center; gap: 7px; }
+    .twofa-tag {
+      padding: 5px 7px;
+      border-radius: 7px;
+      background: var(--accent-soft);
+      color: var(--accent-strong);
+      font-size: 9px;
+      font-weight: 700;
+    }
+    .chevron { color: #a4a4b5; font-size: 16px; transition: transform .18s ease; }
+    .site-card-details[open] .chevron { transform: rotate(180deg); }
+    .list-fill-button { align-self: flex-start; margin: 17px 12px 0 0; }
+
+    .site-details { display: grid; gap: 8px; padding: 0 12px 12px 61px; }
+    .detail-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: var(--surface);
+    }
+    .detail-field { min-width: 0; }
+    .detail-label { display: block; margin-bottom: 4px; color: var(--muted); font-size: 9px; }
+    .detail-value { overflow-wrap: anywhere; font-size: 11px; font-weight: 650; letter-spacing: .3px; }
+    .code-value { color: var(--accent-strong); font-size: 15px; letter-spacing: 2.5px; }
+    .code-content { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 5px; }
+    .expires { color: #9999ab; font-size: 9px; white-space: nowrap; }
+    .small-button { flex: 0 0 auto; padding: 6px 8px; }
+    .small-button:hover, .lock-button:hover { background: var(--hover-surface); }
+    .record-actions { display: flex; justify-content: flex-end; gap: 6px; }
+    .delete-button { color: var(--danger); }
+    .empty-state, .empty-detail {
+      padding: 17px 12px;
+      border: 1px dashed var(--border-soft);
+      border-radius: 14px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.5;
+      text-align: center;
+    }
+
+    .auth-content { padding: 4px 18px 18px; }
+    .auth-content h2 { margin-bottom: 7px; font-size: 16px; }
+    .auth-description {
+      margin: 0 0 16px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    .form-field { display: grid; gap: 6px; margin-bottom: 12px; }
+    .form-field label { color: var(--label); font-size: 10px; font-weight: 700; }
+    .form-field input {
+      width: 100%;
+      min-height: 40px;
+      padding: 9px 11px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      outline: none;
+      background: var(--input-surface);
+      color: var(--ink);
+      font-size: 12px;
+    }
+    .form-field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .password-generator-button {
+      min-height: 36px;
+      padding: 7px 10px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 10px;
+      font-weight: 700;
+    }
+    .password-generator-button:hover { background: var(--hover-surface); }
+    .generated-password-status { margin: 0; color: var(--success); font-size: 10px; line-height: 1.4; }
+    .generated-password-status:empty { display: none; }
+    .hint { margin: -4px 0 12px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+    .field-error { margin: 0 0 12px; color: var(--danger); font-size: 10px; line-height: 1.4; }
+    .auth-content .primary-button { margin-top: 15px; }
+
+    #status-message {
+      margin: 0;
+      padding: 0 16px 12px;
+      color: var(--success);
+      font-size: 10px;
+      line-height: 1.4;
+      text-align: center;
+    }
+    #status-message.error { color: var(--danger); }
+    #status-message:empty { display: none; }
+
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 0 10px 13px;
+      color: var(--muted);
+      font-size: 9px;
+      text-align: center;
+    }
+    footer svg { flex: 0 0 11px; width: 11px; height: 11px; }
+
+    dialog {
+      width: min(360px, calc(100vw - 28px));
+      max-height: calc(100vh - 28px);
+      padding: 0;
+      overflow-y: auto;
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--paper);
+      color: var(--ink);
+      box-shadow: var(--shadow);
+    }
+    dialog::backdrop { background: rgba(27, 27, 48, .42); }
+    .dialog-content { padding: 20px; }
+    .dialog-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+    .dialog-heading h2 { font-size: 16px; }
+    .dialog-buttons { display: flex; gap: 8px; margin-top: 16px; }
+    .dialog-buttons button { flex: 1; min-height: 40px; }
+    .secondary-button {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--paper);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .dialog-buttons .primary-button { min-height: 40px; border-radius: 12px; }
+
+    @media (prefers-color-scheme: dark) {
+      .tone-0 { background: #422b2c; color: #ff9a89; }
+      .tone-1 { background: #263a57; color: #a9c8ff; }
+      .tone-2 { background: #203a31; color: #7cdda6; }
+      .tone-3 { background: #213956; color: #91baff; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="5" y="10" width="14" height="11" rx="3"></rect>
+            <path d="M8 10V7a4 4 0 0 1 8 0v3"></path>
+            <path d="M12 14v3"></path>
+          </svg>
+        </div>
+        <div>
+          <h1>Vault</h1>
+          <p class="subtitle">Your logins, in one safe place</p>
+        </div>
+      </div>
+      <button id="lock-button" class="lock-button" type="button" hidden>Lock</button>
+    </header>
+
+    <section id="setup-screen" class="auth-content" hidden>
+      <h2>Create your encrypted vault</h2>
+      <p class="auth-description">Choose a strong master password. Your passwords are encrypted before they are saved on this device.</p>
+      <form id="setup-form">
+        <div class="form-field">
+          <label for="setup-password">Master password</label>
+          <input id="setup-password" type="password" autocomplete="new-password" minlength="6" required>
+        </div>
+        <div class="form-field">
+          <label for="setup-confirm">Confirm master password</label>
+          <input id="setup-confirm" type="password" autocomplete="new-password" minlength="6" required>
+        </div>
+        <p class="hint">Use at least 6 characters; a longer passphrase is safer. If you forget it, your passwords cannot be recovered.</p>
+        <button id="setup-submit" class="primary-button" type="submit">Create vault</button>
+      </form>
+    </section>
+
+    <section id="unlock-screen" class="auth-content" hidden>
+      <h2>Welcome back</h2>
+      <p class="auth-description">Unlock your vault to view your passwords and authenticator codes.</p>
+      <form id="unlock-form">
+        <div class="form-field">
+          <label for="unlock-password">Master password</label>
+          <input id="unlock-password" type="password" autocomplete="current-password" required>
+        </div>
+        <button id="unlock-submit" class="primary-button" type="submit">Unlock vault</button>
+      </form>
+    </section>
+
+    <section id="accounts-screen" hidden>
+      <section class="overview" aria-label="Vault overview">
+        <div class="overview-top"><span>VAULT SUMMARY</span><span aria-hidden="true">✦</span></div>
+        <div class="overview-stats" role="group" aria-label="Saved item counts">
+          <div class="overview-stat"><span id="overview-accounts" class="stat-count">0</span><span class="stat-label">Accounts</span></div>
+          <div class="overview-stat"><span id="overview-codes" class="stat-count">0</span><span class="stat-label">Base32 codes</span></div>
+          <div class="overview-stat"><span id="overview-passwords" class="stat-count">0</span><span class="stat-label">Passwords</span></div>
+        </div>
+      </section>
+
+      <section class="content" aria-labelledby="accounts-heading">
+        <div class="section-heading">
+          <h2 id="accounts-heading">Your accounts</h2>
+          <span id="account-count" class="count">0 websites</span>
+        </div>
+        <button id="add-entry" class="add-button" type="button"><span aria-hidden="true">+</span> Add a website</button>
+        <div id="site-list" class="site-list"></div>
+      </section>
+    </section>
+
+    <p id="status-message" role="status" aria-live="polite"></p>
+    <footer>
+      
+    </footer>
+  </main>
+
+  <dialog id="entry-dialog" aria-labelledby="entry-dialog-title">
+    <form id="entry-form" class="dialog-content">
+      <div class="dialog-heading">
+        <h2 id="entry-dialog-title">Add a website</h2>
+      </div>
+      <input id="entry-id" type="hidden">
+      <div class="form-field">
+        <label for="entry-name">Website or service name</label>
+        <input id="entry-name" type="text" maxlength="100" placeholder="e.g. GitHub" required>
+      </div>
+      <div class="form-field">
+        <label for="entry-url">Website address <span class="hint">(optional)</span></label>
+        <input id="entry-url" type="url" maxlength="2048" placeholder="https://example.com">
+      </div>
+      <div class="form-field">
+        <label for="entry-username">Username or email <span class="hint">(optional)</span></label>
+        <input id="entry-username" type="text" maxlength="256" autocomplete="off">
+      </div>
+      <div class="form-field">
+        <label for="entry-password">Password <span class="hint">(optional)</span></label>
+        <input id="entry-password" type="password" maxlength="4096" autocomplete="new-password">
+        <button id="generate-password" class="password-generator-button" type="button">Generate strong password</button>
+        <p id="entry-password-status" class="generated-password-status" aria-live="polite"></p>
+      </div>
+      <div class="form-field">
+        <label for="entry-totp">Authenticator secret <span class="hint">(optional)</span></label>
+        <input id="entry-totp" type="text" maxlength="256" autocomplete="off" spellcheck="false" placeholder="Base32 secret from the service">
+      </div>
+      <p class="hint">The authenticator secret is the setup key from the website, not a current six-digit code.</p>
+      <p id="entry-error" class="field-error" role="alert" aria-live="polite"></p>
+      <div class="dialog-buttons">
+        <button id="pending-ignore" class="secondary-button" type="button" hidden>Ignore</button>
+        <button id="entry-cancel" class="secondary-button" type="button">Cancel</button>
+        <button id="entry-save" class="primary-button" type="submit">Save website</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="vault.mjs"></script>
+</body>
+</html>
