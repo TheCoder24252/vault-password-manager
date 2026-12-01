@@ -1,0 +1,8 @@
+# Ignore everything in the repository
+*
+
+# Whitelist only these 4 files in the root folder
+!.gitignore
+!README.md
+!Logo-Light.png
+!Logo-Dark.jpg
