@@ -153,7 +153,7 @@ function showVaultPrompt(mode) {
   text.textContent = mode === "save-login"
     ? "Form submitted. Unlock Vault to review and save these account details."
     : mode === "generate-password"
-      ? "Creating an account? Unlock Vault to generate, fill, and save a strong password."
+      ? "Creating an account? Unlock Vault to generate and fill a strong password, then review and save the account details."
       : "Vault has a saved entry for this website. Unlock to view or autofill it.";
   const button = document.createElement("button");
   button.type = "button";
@@ -296,6 +296,11 @@ document.addEventListener("submit", (event) => {
 }, true);
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "close-vault-overlay") {
+    closeVaultOverlay();
+    sendResponse({ ok: true });
+    return false;
+  }
   if (message?.type === "get-page-url") {
     sendResponse({ url: window.location.href });
     return false;
