@@ -5,6 +5,9 @@ const FORMAT_VERSION = 1;
 const KDF_ITERATIONS = 600_000;
 const VAULT_AAD = new TextEncoder().encode("little-vault:1");
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const VAULT_ARCHIVE_FILE = "vault.json";
+const VAULT_ARCHIVE_FORMAT = "vault-backup";
+const MAX_ARCHIVE_BYTES = 10 * 1024 * 1024;
 const PASSWORD_CHARSETS = [
   "abcdefghijklmnopqrstuvwxyz",
   "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
@@ -150,6 +153,182 @@ export function buildWebsiteUrlIndex(records) {
   )];
 }
 
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+    }
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+export function createVaultArchive(envelope) {
+  const filename = new TextEncoder().encode(VAULT_ARCHIVE_FILE);
+  const contents = new TextEncoder().encode(JSON.stringify({
+    format: VAULT_ARCHIVE_FORMAT,
+    version: 1,
+    vault: envelope,
+  }));
+  if (contents.length > MAX_ARCHIVE_BYTES - 128) {
+    throw new Error("Vault backup is too large to export.");
+  }
+
+  const checksum = crc32(contents);
+  const localHeader = new Uint8Array(30 + filename.length);
+  const localView = new DataView(localHeader.buffer);
+  localView.setUint32(0, 0x04034b50, true);
+  localView.setUint16(4, 20, true);
+  localView.setUint16(6, 0x0800, true);
+  localView.setUint32(14, checksum, true);
+  localView.setUint32(18, contents.length, true);
+  localView.setUint32(22, contents.length, true);
+  localView.setUint16(26, filename.length, true);
+  localHeader.set(filename, 30);
+
+  const centralHeader = new Uint8Array(46 + filename.length);
+  const centralView = new DataView(centralHeader.buffer);
+  centralView.setUint32(0, 0x02014b50, true);
+  centralView.setUint16(4, 20, true);
+  centralView.setUint16(6, 20, true);
+  centralView.setUint16(8, 0x0800, true);
+  centralView.setUint32(16, checksum, true);
+  centralView.setUint32(20, contents.length, true);
+  centralView.setUint32(24, contents.length, true);
+  centralView.setUint16(28, filename.length, true);
+  centralHeader.set(filename, 46);
+
+  const endRecord = new Uint8Array(22);
+  const endView = new DataView(endRecord.buffer);
+  endView.setUint32(0, 0x06054b50, true);
+  endView.setUint16(8, 1, true);
+  endView.setUint16(10, 1, true);
+  endView.setUint32(12, centralHeader.length, true);
+  endView.setUint32(16, localHeader.length + contents.length, true);
+
+  const archive = new Uint8Array(
+    localHeader.length + contents.length + centralHeader.length + endRecord.length,
+  );
+  let offset = 0;
+  for (const part of [localHeader, contents, centralHeader, endRecord]) {
+    archive.set(part, offset);
+    offset += part.length;
+  }
+  return archive;
+}
+
+export function readVaultArchive(input) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  if (bytes.length < 30 || bytes.length > MAX_ARCHIVE_BYTES) {
+    throw new Error("Vault backup has an invalid size.");
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (view.getUint32(0, true) !== 0x04034b50) {
+    throw new Error("This file is not a supported Vault backup.");
+  }
+
+  const flags = view.getUint16(6, true);
+  const compression = view.getUint16(8, true);
+  const checksum = view.getUint32(14, true);
+  const compressedSize = view.getUint32(18, true);
+  const uncompressedSize = view.getUint32(22, true);
+  const filenameLength = view.getUint16(26, true);
+  const extraLength = view.getUint16(28, true);
+  const filenameStart = 30;
+  const contentsStart = filenameStart + filenameLength + extraLength;
+  const contentsEnd = contentsStart + compressedSize;
+  const endRecordStart = bytes.length - 22;
+  if (
+    flags !== 0x0800 ||
+    compression !== 0 ||
+    compressedSize !== uncompressedSize ||
+    uncompressedSize > MAX_ARCHIVE_BYTES ||
+    contentsEnd + 22 > bytes.length ||
+    endRecordStart < contentsEnd ||
+    view.getUint32(endRecordStart, true) !== 0x06054b50 ||
+    view.getUint16(endRecordStart + 8, true) !== 1 ||
+    view.getUint16(endRecordStart + 10, true) !== 1 ||
+    view.getUint32(endRecordStart + 12, true) !== endRecordStart - contentsEnd ||
+    view.getUint32(endRecordStart + 16, true) !== contentsEnd
+  ) {
+    throw new Error("This Vault backup uses an unsupported or invalid ZIP format.");
+  }
+
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const filename = decoder.decode(bytes.subarray(filenameStart, filenameStart + filenameLength));
+  if (filename !== VAULT_ARCHIVE_FILE) {
+    throw new Error("The Vault backup archive is missing its data file.");
+  }
+  const centralStart = contentsEnd;
+  if (endRecordStart - centralStart < 46) {
+    throw new Error("This Vault backup uses an unsupported or invalid ZIP format.");
+  }
+  const centralFilenameLength = view.getUint16(centralStart + 28, true);
+  if (
+    view.getUint32(centralStart, true) !== 0x02014b50 ||
+    view.getUint16(centralStart + 8, true) !== 0x0800 ||
+    view.getUint16(centralStart + 10, true) !== 0 ||
+    view.getUint32(centralStart + 16, true) !== checksum ||
+    view.getUint32(centralStart + 20, true) !== compressedSize ||
+    view.getUint32(centralStart + 24, true) !== uncompressedSize ||
+    view.getUint16(centralStart + 30, true) !== 0 ||
+    view.getUint16(centralStart + 32, true) !== 0 ||
+    view.getUint32(centralStart + 42, true) !== 0 ||
+    centralStart + 46 + centralFilenameLength !== endRecordStart ||
+    decoder.decode(bytes.subarray(centralStart + 46, centralStart + 46 + centralFilenameLength)) !== filename
+  ) {
+    throw new Error("This Vault backup uses an unsupported or invalid ZIP format.");
+  }
+  const contents = bytes.subarray(contentsStart, contentsStart + compressedSize);
+  if (crc32(contents) !== checksum) {
+    throw new Error("The Vault backup is damaged or incomplete.");
+  }
+
+  let archiveData;
+  try {
+    archiveData = JSON.parse(decoder.decode(contents));
+  } catch {
+    throw new Error("The Vault backup data is not valid JSON.");
+  }
+  if (archiveData?.format !== VAULT_ARCHIVE_FORMAT || archiveData.version !== 1 || !archiveData.vault) {
+    throw new Error("This file is not a supported Vault backup.");
+  }
+  return archiveData.vault;
+}
+
+export function mergeVaultRecords(currentRecords, importedRecords) {
+  const identity = (record) => JSON.stringify([
+    normalizeWebsiteUrl(record.url) || record.url,
+    record.name,
+    record.username,
+    record.password,
+    record.totpSecret,
+  ]);
+  const identities = new Set(currentRecords.map(identity));
+  const recordIds = new Set(currentRecords.map((record) => record.id));
+  const additions = [];
+  for (const record of importedRecords) {
+    const key = identity(record);
+    if (identities.has(key)) continue;
+    identities.add(key);
+    let id;
+    do {
+      id = crypto.randomUUID();
+    } while (recordIds.has(id));
+    recordIds.add(id);
+    additions.push({
+      ...record,
+      id,
+      url: normalizeWebsiteUrl(record.url) || record.url,
+    });
+  }
+  if (currentRecords.length + additions.length > 2000) {
+    throw new Error("This import would exceed the 2,000 account limit.");
+  }
+  return [...currentRecords, ...additions];
+}
+
 export function buildFaviconUrl(websiteUrl, faviconEndpoint) {
   try {
     const pageUrl = new URL(websiteUrl);
@@ -275,6 +454,7 @@ let refreshTimer = null;
 let statusTimer = null;
 let launchTabId = null;
 let launchFlow = null;
+let selectedImportFile = null;
 
 function setStatus(message, isError = false) {
   const status = byId("status-message");
@@ -522,41 +702,33 @@ async function generatePasswordForTarget() {
 
     const password = generateStrongPassword();
     const username = typeof details.username === "string" ? details.username.trim() : "";
-    const existingRecord = findMatchingRecord(records, url, username);
-    const record = {
-      ...(existingRecord || {}),
-      id: existingRecord?.id || crypto.randomUUID(),
-      name: existingRecord?.name || new URL(url).hostname,
-      url,
-      username,
-      password,
-      totpSecret: existingRecord?.totpSecret || "",
-    };
-    const nextRecords = existingRecord
-      ? records.map((item) => item.id === existingRecord.id ? record : item)
-      : [record, ...records];
-    await persistRecords(nextRecords);
-    records = nextRecords;
-
-    renderRecords();
+    let filled = false;
     try {
       const fillResult = await chrome.tabs.sendMessage(launchTabId, {
         type: "fill-generated-password",
         password,
       });
-      setStatus(
-        fillResult?.ok
-          ? "Strong password generated by Vault, saved, and filled. Submit the account form when ready."
-          : "Strong password generated by Vault and saved, but could not be filled. You can copy it from your vault.",
-        !fillResult?.ok,
-      );
+      filled = Boolean(fillResult?.ok);
     } catch (error) {
       console.error("Could not fill the generated account password.", error);
-      setStatus("Strong password generated by Vault and saved, but could not be filled. You can copy it from your vault.", true);
     }
+
+    openEntryDialog();
+    byId("entry-name").value = new URL(url).hostname;
+    byId("entry-url").value = url;
+    byId("entry-username").value = username;
+    byId("entry-password").value = password;
+    byId("entry-dialog-title").textContent = "Save generated password?";
+    byId("entry-save").textContent = "Save account";
+    setStatus(
+      filled
+        ? "Vault generated and filled a password. Add or edit the account details, then save to keep it."
+        : "Vault generated a password, but could not fill the page. Review the details and save to keep it.",
+      !filled,
+    );
   } catch (error) {
-    console.error("Could not generate and save an account password.", error);
-    setStatus("Could not generate and save a password. Your vault was not updated.", true);
+    console.error("Could not generate an account password.", error);
+    setStatus("Could not generate a password for this account.", true);
   }
 }
 
@@ -631,17 +803,95 @@ async function showSavedLoginsForTarget() {
   try {
     const result = await chrome.tabs.sendMessage(launchTabId, { type: "get-page-url" });
     const matchingRecords = findRecordsForWebsite(records, result?.url);
-    byId("accounts-heading").textContent = "Accounts for this website";
+    byId("accounts-heading").textContent = matchingRecords.length > 1
+      ? "Choose an account"
+      : "Accounts for this website";
     renderRecords(matchingRecords);
-    setStatus(
-      matchingRecords.length
-        ? "Unlock complete. Choose Fill fields to fill this login."
-        : "Unlock complete. No saved login was found for this website.",
-      matchingRecords.length === 0,
-    );
+    if (matchingRecords.length === 1) {
+      await fillRecordOnCurrentPage(matchingRecords[0]);
+    } else {
+      setStatus(
+        matchingRecords.length > 1
+          ? "Choose which saved account to fill."
+          : "Unlock complete. No saved login was found for this website.",
+        matchingRecords.length === 0,
+      );
+    }
   } catch (error) {
     console.error("Could not check the current website for saved logins.", error);
     setStatus("Could not check this page. Return to it and try again.", true);
+  }
+}
+
+async function exportVault() {
+  try {
+    const envelope = await encryptVault(encryptionKey, vaultSalt, records);
+    const archive = createVaultArchive(envelope);
+    const downloadUrl = URL.createObjectURL(new Blob([archive], { type: "application/vnd.vault+zip" }));
+    const download = document.createElement("a");
+    download.href = downloadUrl;
+    download.download = "vault-backup.vault";
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    setStatus("Encrypted vault backup exported. Keep the file and master password safe.");
+  } catch (error) {
+    console.error("Could not export the encrypted vault.", error);
+    setStatus("Could not export the vault backup.", true);
+  }
+}
+
+async function handleImportVault(event) {
+  event.preventDefault();
+  const submit = byId("import-submit");
+  const errorMessage = byId("import-error");
+  if (!selectedImportFile) {
+    errorMessage.textContent = "Choose a .vault backup file to import.";
+    return;
+  }
+  if (selectedImportFile.size > 10 * 1024 * 1024) {
+    errorMessage.textContent = "The selected backup is too large to import.";
+    return;
+  }
+
+  submit.disabled = true;
+  errorMessage.textContent = "";
+  try {
+    const archiveBytes = new Uint8Array(await selectedImportFile.arrayBuffer());
+    const importedEnvelope = readVaultArchive(archiveBytes);
+    const importedVault = await decryptVault(importedEnvelope, byId("import-password").value);
+    const mergedRecords = mergeVaultRecords(records, importedVault.records);
+    const addedCount = mergedRecords.length - records.length;
+    if (addedCount === 0) {
+      byId("import-dialog").close();
+      byId("import-form").reset();
+      selectedImportFile = null;
+      setStatus("This backup contains no new accounts. Your vault was not changed.");
+      return;
+    }
+
+    const confirmed = confirm(
+      `Merge ${addedCount} new ${addedCount === 1 ? "account" : "accounts"} into this vault? Existing accounts will not be replaced or deleted.`,
+    );
+    if (!confirmed) {
+      byId("import-dialog").close();
+      byId("import-form").reset();
+      selectedImportFile = null;
+      setStatus("Import cancelled. Your vault was not changed.");
+      return;
+    }
+
+    await persistRecords(mergedRecords);
+    records = mergedRecords;
+    byId("import-dialog").close();
+    byId("import-form").reset();
+    selectedImportFile = null;
+    renderRecords();
+    setStatus(`${addedCount} ${addedCount === 1 ? "account" : "accounts"} imported. Existing accounts were kept.`);
+  } catch (error) {
+    console.error("Could not import the encrypted vault backup.", error);
+    errorMessage.textContent = error.message || "Could not import this backup. Check its password and file.";
+  } finally {
+    submit.disabled = false;
   }
 }
 
@@ -822,6 +1072,13 @@ async function fillRecordOnCurrentPage(record) {
       return;
     }
     setStatus(result.message);
+    if (launchTabId && launchFlow === "check-login") {
+      try {
+        await chrome.tabs.sendMessage(launchTabId, { type: "close-vault-overlay" });
+      } catch (error) {
+        console.error("Could not close the Vault overlay after autofill.", error);
+      }
+    }
   } catch (error) {
     console.error("Could not fill the active page.", error);
     setStatus("Could not reach this page. Check its URL and extension access.", true);
@@ -880,6 +1137,14 @@ function lockVault() {
   encryptionKey = null;
   vaultSalt = null;
   records = [];
+  for (const dialogId of ["entry-dialog", "import-dialog"]) {
+    const dialog = byId(dialogId);
+    if (dialog.open) dialog.close();
+  }
+  byId("entry-form").reset();
+  byId("import-form").reset();
+  byId("import-file").value = "";
+  selectedImportFile = null;
   byId("site-list").replaceChildren();
   byId("overview-accounts").textContent = "0";
   byId("overview-codes").textContent = "0";
@@ -907,9 +1172,43 @@ async function initialize() {
   byId("site-list").addEventListener("click", handleRecordAction);
   byId("entry-cancel").addEventListener("click", () => byId("entry-dialog").close());
   byId("pending-ignore").addEventListener("click", handleIgnorePendingCredential);
+  byId("export-vault").addEventListener("click", exportVault);
+  byId("import-vault").addEventListener("click", () => byId("import-file").click());
+  byId("import-file").addEventListener("change", () => {
+    const [file] = byId("import-file").files;
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith(".vault")) {
+      setStatus("Choose a Vault backup file with the .vault extension.", true);
+      byId("import-file").value = "";
+      return;
+    }
+    selectedImportFile = file;
+    byId("import-file-name").textContent = `Selected file: ${file.name}`;
+    byId("import-error").textContent = "";
+    byId("import-password").value = "";
+    byId("import-dialog").showModal();
+    byId("import-password").focus();
+  });
+  byId("import-form").addEventListener("submit", handleImportVault);
+  byId("import-dialog").addEventListener("close", () => {
+    if (byId("import-dialog").open) return;
+    selectedImportFile = null;
+    byId("import-file").value = "";
+  });
+  byId("import-cancel").addEventListener("click", () => {
+    byId("import-dialog").close();
+    byId("import-form").reset();
+    byId("import-file").value = "";
+    selectedImportFile = null;
+  });
   byId("generate-password").addEventListener("click", () => {
     byId("entry-password").value = generateStrongPassword();
     byId("entry-password-status").textContent = "Strong password generated by Vault. Save the website to keep it.";
+  });
+  chrome.runtime.onMessage.addListener((message) => {
+    if (message?.type !== "idle-lock" || !encryptionKey) return;
+    lockVault();
+    setStatus("Vault locked after 5 minutes of inactivity.");
   });
 
   try {
