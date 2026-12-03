@@ -12,8 +12,11 @@ import {
   findRecordsForWebsite,
   matchesWebsiteUrl,
   buildWebsiteUrlIndex,
+  createVaultArchive,
+  mergeVaultRecords,
   generateStrongPassword,
   normalizeWebsiteUrl,
+  readVaultArchive,
 } from "./vault.mjs";
 
 test("generates the RFC 6238 six-digit SHA-1 test code", async () => {
@@ -82,6 +85,57 @@ test("lists saved logins matching the website domain across paths", () => {
     records.slice(0, 3),
   );
   assert.deepEqual(findRecordsForWebsite(records, "invalid"), []);
+});
+
+test("keeps all saved accounts for the same website", () => {
+  const records = [
+    { id: "one", url: "https://example.com", username: "first@example.com" },
+    { id: "two", url: "https://example.com", username: "second@example.com" },
+  ];
+
+  assert.deepEqual(findRecordsForWebsite(records, "https://example.com/login"), records);
+});
+
+test("creates and validates a ZIP archive containing only the encrypted vault envelope", async () => {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await deriveEncryptionKey("backup master password", salt);
+  const envelope = await encryptVault(key, salt, [{
+    id: "site-1",
+    name: "Example",
+    url: "https://example.com",
+    username: "person@example.com",
+    password: "secret account password",
+    totpSecret: "",
+  }]);
+
+  const archive = createVaultArchive(envelope);
+  assert.deepEqual(readVaultArchive(archive), envelope);
+  assert.equal(new TextDecoder().decode(archive).includes("secret account password"), false);
+
+  const damagedArchive = archive.slice();
+  damagedArchive[40] ^= 1;
+  assert.throws(() => readVaultArchive(damagedArchive), /damaged|JSON/);
+  assert.throws(() => readVaultArchive(new Uint8Array([1, 2, 3])), /invalid size/);
+});
+
+test("merges imported accounts without replacing or deleting existing records", () => {
+  const existing = {
+    id: "existing",
+    name: "Example",
+    url: "https://example.com",
+    username: "person@example.com",
+    password: "current-password",
+    totpSecret: "",
+  };
+  const sameEntry = { ...existing, id: "from-backup", url: "https://www.example.com/login" };
+  const secondAccount = { ...existing, id: "second", username: "other@example.com", password: "other-password" };
+
+  const merged = mergeVaultRecords([existing], [sameEntry, secondAccount]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0], existing);
+  assert.equal(merged[1].username, "other@example.com");
+  assert.notEqual(merged[1].id, secondAccount.id);
+  assert.equal(merged[1].url, "https://example.com");
 });
 
 test("builds a deduplicated index containing only valid website URLs", () => {
