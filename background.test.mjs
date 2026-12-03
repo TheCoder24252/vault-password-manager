@@ -12,6 +12,9 @@ function createBackground() {
   const local = {};
   const openedTabs = [];
   const installedListeners = [];
+  const idleListeners = [];
+  const runtimeMessages = [];
+  let detectionInterval = null;
   const testConsole = { error() {} };
   const chrome = {
     runtime: {
@@ -27,6 +30,10 @@ function createBackground() {
         addListener(listener) {
           installedListeners.push(listener);
         },
+      },
+      sendMessage(message) {
+        runtimeMessages.push(message);
+        return Promise.resolve();
       },
     },
     storage: {
@@ -49,12 +56,27 @@ function createBackground() {
         openedTabs.push(tab);
       },
     },
+    idle: {
+      setDetectionInterval(seconds) {
+        detectionInterval = seconds;
+      },
+      onStateChanged: {
+        addListener(listener) {
+          idleListeners.push(listener);
+        },
+      },
+    },
   };
   vm.runInNewContext(source, { chrome, crypto: webcrypto, console: testConsole, URL });
   return {
     session,
     local,
     openedTabs,
+    runtimeMessages,
+    detectionInterval: () => detectionInterval,
+    idleState(state) {
+      for (const listener of idleListeners) listener(state);
+    },
     install(reason) {
       for (const listener of installedListeners) listener({ reason });
     },
@@ -65,6 +87,17 @@ function createBackground() {
     },
   };
 }
+
+test("broadcasts an auto-lock after five minutes of system inactivity", () => {
+  const background = createBackground();
+  assert.equal(background.detectionInterval(), 300);
+  background.idleState("active");
+  assert.equal(background.runtimeMessages.length, 0);
+
+  background.idleState("idle");
+  assert.equal(background.runtimeMessages.length, 1);
+  assert.equal(background.runtimeMessages[0].type, "idle-lock");
+});
 
 test("returns an overlay URL with the source tab and requested flow", async () => {
   const background = createBackground();
