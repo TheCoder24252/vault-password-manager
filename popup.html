@@ -191,6 +191,9 @@
     .add-button { margin: 0 0 10px; }
     .add-button:hover, .primary-button:hover { background: var(--button-hover); }
     .add-button span { font-size: 18px; font-weight: 400; line-height: 1; }
+    .vault-transfer-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .vault-transfer-actions .small-button { min-height: 36px; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
     .site-list { display: grid; gap: 8px; }
     .site-card {
@@ -462,13 +465,18 @@
           <span id="account-count" class="count">0 websites</span>
         </div>
         <button id="add-entry" class="add-button" type="button"><span aria-hidden="true">+</span> Add a website</button>
+        <div class="vault-transfer-actions" aria-label="Vault backup options">
+          <button id="export-vault" class="small-button" type="button">Export encrypted backup</button>
+          <button id="import-vault" class="small-button" type="button">Import backup</button>
+          <input id="import-file" class="visually-hidden" type="file" accept=".vault,application/octet-stream">
+        </div>
         <div id="site-list" class="site-list"></div>
       </section>
     </section>
 
     <p id="status-message" role="status" aria-live="polite"></p>
     <footer>
-      
+      Auto-locks after 5 minutes of inactivity.
     </footer>
   </main>
 
@@ -506,6 +514,25 @@
         <button id="pending-ignore" class="secondary-button" type="button" hidden>Ignore</button>
         <button id="entry-cancel" class="secondary-button" type="button">Cancel</button>
         <button id="entry-save" class="primary-button" type="submit">Save website</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="import-dialog" aria-labelledby="import-dialog-title">
+    <form id="import-form" class="dialog-content">
+      <div class="dialog-heading">
+        <h2 id="import-dialog-title">Import encrypted backup</h2>
+      </div>
+      <p id="import-file-name" class="auth-description"></p>
+      <p class="auth-description">Enter the master password used by the source vault. Imported accounts are merged into this vault; existing accounts will not be replaced or deleted.</p>
+      <div class="form-field">
+        <label for="import-password">Source vault master password</label>
+        <input id="import-password" type="password" autocomplete="current-password" required>
+      </div>
+      <p id="import-error" class="field-error" role="alert" aria-live="polite"></p>
+      <div class="dialog-buttons">
+        <button id="import-cancel" class="secondary-button" type="button">Cancel</button>
+        <button id="import-submit" class="primary-button" type="submit">Verify and merge</button>
       </div>
     </form>
   </dialog>
