@@ -1,14 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Vault - Password Manager",
-  "version": "1.0",
+  "version": "1.2",
   "description": "Manages your passwords and 2FA codes securely.",
   "minimum_chrome_version": "102",
   "permissions": [
     "storage",
     "clipboardWrite",
     "favicon",
-    "activeTab"
+    "activeTab",
+    "idle"
   ],
   "host_permissions": [
     "http://*/*",
