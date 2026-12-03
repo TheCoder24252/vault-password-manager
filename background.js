@@ -1,6 +1,14 @@
 const PENDING_CREDENTIALS_KEY = "pendingCredentials";
 const WEBSITE_URL_INDEX_KEY = "websiteUrlIndex";
 const MAX_PENDING_CREDENTIALS = 10;
+const AUTO_LOCK_IDLE_SECONDS = 5 * 60;
+
+chrome.idle.setDetectionInterval(AUTO_LOCK_IDLE_SECONDS);
+chrome.idle.onStateChanged.addListener((state) => {
+  if (state === "active") return;
+  chrome.runtime.sendMessage({ type: "idle-lock" })
+    .catch((error) => console.error("Could not notify Vault to lock after inactivity.", error));
+});
 
 function getWebsiteOrigin(value) {
   try {
